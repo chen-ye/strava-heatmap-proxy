@@ -6,6 +6,7 @@
 // @author       You
 // @match        https://www.strava.com/*
 // @connect      api.cloudflare.com
+// @connect      strava.com
 // @grant        GM_cookie
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
