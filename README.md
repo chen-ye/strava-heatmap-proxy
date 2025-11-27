@@ -5,84 +5,116 @@ unauthenticated access to personal and global Strava heatmaps. If you want to
 use your personal Strava heatmap in Gaia or Locus, this will give you a URL
 that you can use for that.
 
-Note: you **will** need to be a Strava premium subscriber to use the personal
-heatmap, while the global heatmaps are available to all Strava accounts. Personal
-use only, please. Strava will ratelimit you.
+> [!IMPORTANT]
+> You **will** need to be a Strava premium subscriber to use the personal
+> heatmap, while the global heatmaps are available to all Strava accounts. Personal
+> use only, please. Strava will rate limit you.
 
 # Setup
 
-Follow either of the two paths described below to deploy your Cloudflare
-Worker.
+## 1. Deploy the Worker
 
-If you want to use these heatmaps as a tile layer in another app, here are the
-template URLs to use:
+You have a few options to deploy the worker code to Cloudflare.
 
-- Personal: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/personal/orange/all/{zoom}/{x}/{y}@2x.png`
-- Global: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/global/orange/all/{zoom}/{x}/{y}@2x.png`
+### Option A: Cloudflare Git Integration (Recommended for auto-deploys)
 
-Check `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/` for full list
-of supported tile colors, activities, and sizes.
+Cloudflare Workers supports connecting directly to your GitHub repository.
+1.  Go to your Cloudflare Dashboard -> Workers & Pages.
+2.  Create an application and connect it to your GitHub repo.
+3.  Cloudflare will automatically deploy changes when you push to the repository.
 
-## The easy way
+### Option B: Manual Deployment (CLI)
 
-Start by forking this repository and setting up some GitHub secrets
-(`github.com/you/strava-heatmap-proxy/settings/secrets/actions`).
+1.  Install [wrangler](https://github.com/cloudflare/wrangler): `npm install -g wrangler`
+2.  Login to Cloudflare: `wrangler login`
+3.  Deploy the worker:
+    ```bash
+    wrangler deploy
+    ```
 
-- `STRAVA_EMAIL`
-- `STRAVA_PASSWORD`
-- [`CF_ACCOUNT_ID`](https://developers.cloudflare.com/fundamentals/get-started/basic-tasks/find-account-and-zone-ids/)
-- [`CF_API_TOKEN`](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+### Option C: GitHub Actions
 
-These secrets will be used by two GitHub Actions:
+This repository includes a `deploy.yml` workflow, but it is **disabled by default**. You can trigger it manually from the "Actions" tab in your repository if you configure the following repository secrets:
+- `CF_ACCOUNT_ID`
+- `CF_API_TOKEN`
 
-1. [deploy.yml](.github/workflows/deploy.yml): Deploy to Cloudflare on every
-   commit to `main`.
-2. [credentials.yml](.github/workflows/credentials.yml): Fetch fresh Strava
-   cookies once per week.
+## 2. Configure Credentials
 
-Trigger both of these actions for your first deploy, and you should be good to
-go. Your site should now be live on
-`strava-heatmap-proxy.YOUR-NAMESPACE.workers.dev`.
+Strava's map tiles are protected, so the Worker needs valid session cookies to access them. The Worker handles refreshing short-lived CloudFront tokens automatically, but it needs a valid `_strava4_session` cookie to start.
 
-## Manual
+### Option A: Userscript (Recommended)
 
-Requirements:
+This method automatically syncs your Strava cookies to the Cloudflare Worker whenever you visit Strava in your browser.
 
-  - [wrangler](https://github.com/cloudflare/wrangler) to manage Worker deployments
-  - [deno](https://deno.land) to run Strava authentication script
+> [!NOTE]
+> You will need a Userscript manager installed in your browser. We recommend:
+> 
+> - [Tampermonkey](https://www.tampermonkey.net/) (Chrome, Firefox, Safari, Edge, etc.)
+> - [ScriptCat](https://scriptcat.org/) (Chrome, Firefox, Edge)
 
-Strava's API doesn't support this kind of access directly, so we'll need to
-log in with an email and password and grab session cookies for
-authentication.
+1.  **Install the Userscript:**
+    Click here to install the script (requires a Userscript manager):
+    [Install strava_cookie_syncer.user.js](https://github.com/chen-ye/strava-heatmap-proxy/raw/main/scripts/strava_cookie_syncer.user.js)
+    > [!WARNING]
+    > If you are using a fork, verify the `@updateURL` in the script matches your repository or install manually from `scripts/strava_cookie_syncer.user.js`.
 
-This can either be done manually in the browser or via
-`./scripts/refresh_strava_credentials.ts`
+2.  **Configure the Script:**
+    - Go to [Strava.com](https://www.strava.com) and log in.
+    - Open your Userscript manager menu (usually an icon in the browser toolbar).
+    - Select **"Configure Cloudflare Credentials"**.
+    - Enter the required information when prompted:
+        - **Cloudflare Account ID**: Found in the URL of your Cloudflare Dashboard or on the Overview page.
+        - **Cloudflare API Token**: Create one at [Cloudflare Profile > API Tokens](https://dash.cloudflare.com/profile/api-tokens).
+            - **Template:** Edit Cloudflare Workers
+            - **Permissions:** Account -> Workers Scripts -> Edit, Account -> Account Settings -> Read
+        - **Worker Script Name**: The name of your worker (default: `strava-heatmap-proxy`).
 
-``` console
-$ export STRAVA_EMAIL="my-strava-account@example.com"
-$ export STRAVA_PASSWORD="hunter2"
-$
-$ ./scripts/refresh_strava_credentials.ts
-STRAVA_ID=12345
-STRAVA_COOKIES=...
+3.  **Sync:**
+    - Refresh the Strava page. The script will detect your cookies and upload them to your Worker's `STRAVA_COOKIES` secret.
+    - You will see a notification if the update is successful.
+
+### Option B: Manual Configuration
+
+If you prefer not to use a userscript, you can manually extract the cookies and set the secret.
+
+1.  Log in to Strava in your browser.
+2.  Open Developer Tools (F12) -> Application/Storage tab -> Cookies.
+3.  Find the cookies for `strava.com`.
+4.  Construct a cookie string containing the following values:
+    - `_strava4_session`
+    - `CloudFront-Policy`
+    - `CloudFront-Key-Pair-Id`
+    - `CloudFront-Signature`
+
+    Format: `key=value; key=value; ...`
+
+5.  Update the secret in Cloudflare:
+    **Using Wrangler:**
+    ```bash
+    wrangler secret put STRAVA_COOKIES
+    # Paste the cookie string when prompted
+    ```
+    **Using Cloudflare Dashboard:**
+    - Go to your Worker -> Settings -> Variables and Secrets.
+    - Add/Edit `STRAVA_COOKIES` and paste the cookie string.
+
+You will also need to set your **Strava ID** (required for personal heatmaps):
+```bash
+wrangler secret put STRAVA_ID
+# Enter your numeric Strava athlete ID
 ```
 
-Now that we have these values, let's store them as Worker secrets.
+# Usage
 
-``` console
-$ wrangler login
-$ echo "1234" | wrangler secret put STRAVA_ID
-$ echo "...." | wrangler secret put STRAVA_COOKIES
-```
+If you want to use these heatmaps as a tile layer in another app (like Gaia GPS or Locus Map), here are the template URLs:
 
-Check that everything's working by running `wrangler dev`.
+- **Personal:** `https://strava-heatmap-proxy.YOUR_SUBDOMAIN.workers.dev/personal/orange/all/{zoom}/{x}/{y}@2x.png`
+- **Global:** `https://strava-heatmap-proxy.YOUR_SUBDOMAIN.workers.dev/global/orange/all/{zoom}/{x}/{y}@2x.png`
 
-Here's an example tile URL with some data:
-[/global/mobileblue/all/11/351/817@2x.png](http://127.0.0.1:8787/global/mobileblue/all/11/351/817@2x.png)
-(Downtown Los Angeles)
+Check `https://strava-heatmap-proxy.YOUR_SUBDOMAIN.workers.dev/` for a full list of supported tile colors, activities, and sizes.
 
-When you're all set, use `wrangler publish` to bring the site live on
-`strava-heatmap-proxy.YOUR-NAMESPACE.workers.dev`
+## Maintenance
 
-Heads up, your credentials will expire after a few weeks, considering creating
-a periodic task to refresh them every 7 days or so.
+The `_strava4_session` cookie typically lasts a long time (weeks/months/year).
+- **If using the Userscript:** Just visit Strava.com occasionally while logged in. The script will detect if cookies have changed and update the Worker.
+- **If using Manual:** If your maps stop loading (401/403 errors), repeat the Manual Configuration steps to get fresh cookies.
