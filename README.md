@@ -5,16 +5,10 @@ unauthenticated access to personal and global Strava heatmaps. If you want to
 use your personal Strava heatmap in Gaia or Locus, this will give you a URL
 that you can use for that.
 
-**Note:** you **will** need to be a Strava premium subscriber to use the personal
-heatmap, while the global heatmaps are available to all Strava accounts. Personal
-use only, please. Strava will ratelimit you.
-
-# Prerequisites
-
-To manage Strava credentials automatically, you will need a Userscript manager installed in your browser. We recommend:
-
-- [Tampermonkey](https://www.tampermonkey.net/) (Chrome, Firefox, Safari, Edge, etc.)
-- [ScriptCat](https://scriptcat.org/) (Chrome, Firefox, Edge)
+> [!IMPORTANT]
+> You **will** need to be a Strava premium subscriber to use the personal
+> heatmap, while the global heatmaps are available to all Strava accounts. Personal
+> use only, please. Strava will rate limit you.
 
 # Setup
 
@@ -22,7 +16,14 @@ To manage Strava credentials automatically, you will need a Userscript manager i
 
 You have a few options to deploy the worker code to Cloudflare.
 
-### Option A: Manual Deployment (CLI)
+### Option A: Cloudflare Git Integration (Recommended for auto-deploys)
+
+Cloudflare Workers supports connecting directly to your GitHub repository.
+1.  Go to your Cloudflare Dashboard -> Workers & Pages.
+2.  Create an application and connect it to your GitHub repo.
+3.  Cloudflare will automatically deploy changes when you push to the repository.
+
+### Option B: Manual Deployment (CLI)
 
 1.  Install [wrangler](https://github.com/cloudflare/wrangler): `npm install -g wrangler`
 2.  Login to Cloudflare: `wrangler login`
@@ -30,13 +31,6 @@ You have a few options to deploy the worker code to Cloudflare.
     ```bash
     wrangler deploy
     ```
-
-### Option B: Cloudflare Git Integration (Recommended for auto-deploys)
-
-Cloudflare Workers supports connecting directly to your GitHub repository.
-1.  Go to your Cloudflare Dashboard -> Workers & Pages.
-2.  Create an application and connect it to your GitHub repo.
-3.  Cloudflare will automatically deploy changes when you push to the repository.
 
 ### Option C: GitHub Actions
 
@@ -52,10 +46,17 @@ Strava's map tiles are protected, so the Worker needs valid session cookies to a
 
 This method automatically syncs your Strava cookies to the Cloudflare Worker whenever you visit Strava in your browser.
 
+> [!NOTE]
+> You will need a Userscript manager installed in your browser. We recommend:
+> 
+> - [Tampermonkey](https://www.tampermonkey.net/) (Chrome, Firefox, Safari, Edge, etc.)
+> - [ScriptCat](https://scriptcat.org/) (Chrome, Firefox, Edge)
+
 1.  **Install the Userscript:**
     Click here to install the script (requires a Userscript manager):
     [Install strava_cookie_syncer.user.js](https://github.com/chen-ye/strava-heatmap-proxy/raw/main/scripts/strava_cookie_syncer.user.js)
-    *(Note: If you are using a fork, verify the `@updateURL` in the script matches your repository or install manually from `scripts/strava_cookie_syncer.user.js`)*
+    > [!WARNING]
+    > If you are using a fork, verify the `@updateURL` in the script matches your repository or install manually from `scripts/strava_cookie_syncer.user.js`.
 
 2.  **Configure the Script:**
     - Go to [Strava.com](https://www.strava.com) and log in.
