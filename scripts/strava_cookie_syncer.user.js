@@ -122,7 +122,9 @@
         const config = getStoredConfig();
         if (!config.accountId || !config.apiToken) {
             // First run or missing config
-            console.log('Strava Cookie Syncer: Config missing.');
+            
+            GM_notification('Config missing. Configuring using Userscript Manager', 'Strava Cookie Syncer');
+            console.error('Strava Cookie Syncer: Config missing.');
             return;
         }
 
