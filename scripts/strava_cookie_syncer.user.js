@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         Strava Cookie Syncer
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.1
 // @description  Automatically syncs Strava cookies to Cloudflare Worker Secret
-// @author       You
+// @author       Chen Ye
+// @updateURL    https://github.com/chen-ye/strava-heatmap-proxy/raw/refs/heads/main/scripts/strava_cookie_syncer.user.js
+// @downloadURL  https://github.com/chen-ye/strava-heatmap-proxy/raw/refs/heads/main/scripts/strava_cookie_syncer.user.js
 // @match        https://www.strava.com/*
 // @connect      api.cloudflare.com
 // @connect      strava.com
