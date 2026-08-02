@@ -1,16 +1,62 @@
 const Router = require("./router");
 
+// Helper to parse cookie string into an object
+function parseCookies(cookieString) {
+  const cookies = {};
+  if (!cookieString) return cookies;
+  cookieString.split(";").forEach((c) => {
+    const [key, ...v] = c.trim().split("=");
+    if (key) cookies[key] = v.join("=");
+  });
+  return cookies;
+}
+
+// Helper to check if required CloudFront cookies are present
+function hasCloudFrontCookies(cookies) {
+  return (
+    cookies["CloudFront-Policy"] &&
+    cookies["CloudFront-Key-Pair-Id"] &&
+    cookies["CloudFront-Signature"]
+  );
+}
+
+// Helper to extract the AWS CloudFront policy expiration time in milliseconds
+function getPolicyExpiry(policyB64) {
+  try {
+    let base64 = policyB64.replace(/-/g, "+").replace(/_/g, "/");
+    while (base64.length % 4) {
+      base64 += "=";
+    }
+    const decoded = atob(base64);
+    const policy = JSON.parse(decoded);
+    const statement = policy.Statement || policy.statement;
+    const condition = statement[0].Condition || statement[0].condition;
+    const dateLessThan = condition.DateLessThan || condition.datelessthan;
+    const epochTime = dateLessThan["AWS:EpochTime"] || dateLessThan["aws:epochtime"];
+    return epochTime * 1000;
+  } catch (e) {
+    return 0;
+  }
+}
+
+// Get the _strava4_session cookie, preferring the dedicated secret or extracting from the synced cookie string
+function getSessionCookie() {
+  if (globalThis.STRAVA_SESSION) {
+    return globalThis.STRAVA_SESSION;
+  }
+  if (globalThis.STRAVA_COOKIES) {
+    const match = globalThis.STRAVA_COOKIES.match(/_strava4_session=([^;]+)/);
+    if (match) return match[1];
+  }
+  return null;
+}
+
 // The Cloudflare worker runtime populates these globals.
-//
-// `globalThis` solves the chicken-and-egg problem of not being able to deploy
-// the worker without the secret defined, and not being able to define the secret
-// without the working already being deployed. See here for more context:
-// https://github.com/cloudflare/wrangler/issues/1418
 const Env = {
-  STRAVA_ID: globalThis.STRAVA_ID,
-  STRAVA_SESSION: globalThis.STRAVA_SESSION,
-  TILE_CACHE_SECS: +TILE_CACHE_SECS || 0,
-  ALLOWED_ORIGINS: (globalThis.ALLOWED_ORIGINS || "*").split(","),
+  get STRAVA_ID() { return globalThis.STRAVA_ID; },
+  get STRAVA_SESSION() { return getSessionCookie(); },
+  get TILE_CACHE_SECS() { return +globalThis.TILE_CACHE_SECS || 0; },
+  get ALLOWED_ORIGINS() { return (globalThis.ALLOWED_ORIGINS || "*").split(","); },
 };
 
 addEventListener("fetch", (event) => {
@@ -112,9 +158,16 @@ Additional Activity Types
 
 // Exchange our session cookie for fresh CloudFront credentials via /maps.
 async function refreshCloudFrontCookies() {
+  const session = getSessionCookie();
+  if (!session) {
+    throw new Error(
+      "Failed to obtain CloudFront cookies from Strava — no session cookie available",
+    );
+  }
+
   const resp = await fetch("https://www.strava.com/maps", {
     headers: {
-      Cookie: `_strava4_session=${Env.STRAVA_SESSION}`,
+      Cookie: `_strava4_session=${session}`,
       Referer: "https://www.strava.com/",
       Origin: "https://www.strava.com",
     },
@@ -153,7 +206,7 @@ async function refreshCloudFrontCookies() {
     .map(([k, v]) => `${k}=${v}`)
     .join("; ");
 
-  return { cookies: cookieStr, expiry };
+  return { cookies: cookieStr, expiry: expiry * 1000 };
 }
 
 const KV_KEY = "strava_cloudfront_cookies";
@@ -170,23 +223,58 @@ async function getCloudFrontCookies(event) {
     return COOKIE_CACHE.cookies;
   }
 
-  const fromKv = await STRAVA_HEATMAP_PROXY_COOKIES.get(KV_KEY, {
-    type: "json",
-  });
+  // 1. Try checking KV cache
+  try {
+    const fromKv = await STRAVA_HEATMAP_PROXY_COOKIES.get(KV_KEY, {
+      type: "json",
+    });
 
-  if (fromKv && fromKv.expiry && fromKv.expiry > now + REFRESH_BUFFER_MS) {
-    COOKIE_CACHE = fromKv;
-    return COOKIE_CACHE.cookies;
+    if (fromKv && fromKv.expiry && fromKv.expiry > now + REFRESH_BUFFER_MS) {
+      COOKIE_CACHE = fromKv;
+      return COOKIE_CACHE.cookies;
+    }
+  } catch (e) {
+    // If KV fails or isn't bound, continue
   }
 
+  // 2. Try parsing valid CloudFront cookies directly from globalThis.STRAVA_COOKIES (synced by userscript)
+  if (globalThis.STRAVA_COOKIES) {
+    const cookiesObj = parseCookies(globalThis.STRAVA_COOKIES);
+    if (hasCloudFrontCookies(cookiesObj)) {
+      const expiry = getPolicyExpiry(cookiesObj["CloudFront-Policy"]);
+      if (expiry > now + REFRESH_BUFFER_MS) {
+        const cookieStr = Object.entries(cookiesObj)
+          .filter(([k]) => k !== "_strava4_session")
+          .map(([k, v]) => `${k}=${v}`)
+          .join("; ");
+
+        COOKIE_CACHE = { cookies: cookieStr, expiry };
+
+        try {
+          const ttlSecs = Math.max(Math.floor((expiry - now) / 1000), 60);
+          event.waitUntil(
+            STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
+              expirationTtl: ttlSecs,
+            }),
+          );
+        } catch (e) {}
+
+        return COOKIE_CACHE.cookies;
+      }
+    }
+  }
+
+  // 3. Otherwise, refresh from Strava using session cookie
   COOKIE_CACHE = await refreshCloudFrontCookies();
 
-  const ttlSecs = Math.max(Math.floor((COOKIE_CACHE.expiry - now) / 1000), 60);
-  event.waitUntil(
-    STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
-      expirationTtl: ttlSecs,
-    }),
-  );
+  try {
+    const ttlSecs = Math.max(Math.floor((COOKIE_CACHE.expiry - now) / 1000), 60);
+    event.waitUntil(
+      STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
+        expirationTtl: ttlSecs,
+      }),
+    );
+  } catch (e) {}
 
   return COOKIE_CACHE.cookies;
 }
@@ -256,9 +344,49 @@ async function handleTileProxyRequest(request, event) {
   });
 
   let response = await fetch(proxiedRequest);
+
+  // If we get a 403/401, it might mean our cached/KV tokens expired
+  if (response.status === 403 || response.status === 401) {
+    // Clear caches
+    COOKIE_CACHE = null;
+    try {
+      await STRAVA_HEATMAP_PROXY_COOKIES.delete(KV_KEY);
+    } catch (e) {}
+
+    // Retry once by forcing a refresh
+    try {
+      const freshCookies = await refreshCloudFrontCookies();
+      const now = Date.now();
+      COOKIE_CACHE = freshCookies;
+      
+      try {
+        const ttlSecs = Math.max(Math.floor((freshCookies.expiry - now) / 1000), 60);
+        event.waitUntil(
+          STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(freshCookies), {
+            expirationTtl: ttlSecs,
+          }),
+        );
+      } catch (e) {}
+
+      let retryCookies = freshCookies.cookies;
+      if (kind === "personal") {
+        retryCookies += `; _strava4_session=${Env.STRAVA_SESSION}`;
+      }
+
+      const retryRequest = new Request(proxyUrl, {
+        method: "GET",
+        headers: new Headers({ Cookie: retryCookies }),
+      });
+      response = await fetch(retryRequest);
+    } catch (e) {
+      // Ignore, return the original response
+    }
+  }
+
   response = new Response(await response.arrayBuffer(), response);
 
   response.headers.append("Access-Control-Allow-Origin", origin);
 
   return response;
 }
+

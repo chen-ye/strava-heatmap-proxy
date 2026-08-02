@@ -11,6 +11,6 @@
   "author": "",
   "license": "GPL-3.0",
   "devDependencies": {
-    "wrangler": "^2.19.0"
+    "wrangler": "^4.118.0"
   }
 }
