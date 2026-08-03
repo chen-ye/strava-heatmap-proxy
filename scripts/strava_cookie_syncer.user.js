@@ -68,11 +68,7 @@
                 }
 
                 // Filter and format cookies
-                const filtered = cookies.filter(c => REQUIRED_COOKUES_CONTAIN(c.name));
-                
-                function REQUIRED_COOKUES_CONTAIN(name) {
-                    return REQUIRED_COOKIES.includes(name);
-                }
+                const filtered = cookies.filter(c => REQUIRED_COOKIES.includes(c.name));
 
                 const cookieString = filtered.map(c => `${c.name}=${c.value}`).join('; ');
                 resolve(cookieString);
