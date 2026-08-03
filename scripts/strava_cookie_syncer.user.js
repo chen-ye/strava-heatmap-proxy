@@ -39,22 +39,162 @@
         };
     }
 
+    class StravaCookieSyncerConfig extends HTMLElement {
+        constructor() {
+            super();
+            this.attachShadow({ mode: 'open' });
+        }
+
+        connectedCallback() {
+            const config = getStoredConfig();
+
+            const style = document.createElement('style');
+            style.textContent = `
+                .backdrop {
+                    position: fixed;
+                    top: 0; left: 0; right: 0; bottom: 0;
+                    background: rgba(0, 0, 0, 0.6);
+                    backdrop-filter: blur(8px);
+                    z-index: 99999999;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                }
+                .card {
+                    background: #1e1e1e;
+                    border: 1px solid rgba(255, 255, 255, 0.1);
+                    border-radius: 12px;
+                    padding: 24px;
+                    width: 420px;
+                    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+                    color: #f3f3f3;
+                    box-sizing: border-box;
+                }
+                .title {
+                    margin: 0 0 16px 0;
+                    font-size: 18px;
+                    font-weight: 600;
+                    color: #fc5200; /* Strava Orange */
+                }
+                .field {
+                    margin-bottom: 16px;
+                }
+                .field label {
+                    display: block;
+                    margin-bottom: 6px;
+                    font-size: 13px;
+                    color: #a0a0a0;
+                }
+                .field input {
+                    width: 100%;
+                    box-sizing: border-box;
+                    background: #2a2a2a;
+                    border: 1px solid rgba(255, 255, 255, 0.15);
+                    border-radius: 6px;
+                    padding: 10px 12px;
+                    color: #fff;
+                    font-size: 14px;
+                }
+                .field input:focus {
+                    outline: none;
+                    border-color: #fc5200;
+                }
+                .actions {
+                    display: flex;
+                    justify-content: flex-end;
+                    gap: 12px;
+                    margin-top: 24px;
+                }
+                .btn {
+                    padding: 10px 16px;
+                    border-radius: 6px;
+                    border: none;
+                    font-size: 14px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    transition: background 0.2s;
+                }
+                .btn-cancel {
+                    background: transparent;
+                    color: #a0a0a0;
+                    border: 1px solid rgba(255, 255, 255, 0.15);
+                }
+                .btn-cancel:hover {
+                    background: rgba(255, 255, 255, 0.05);
+                    color: #fff;
+                }
+                .btn-save {
+                    background: #fc5200;
+                    color: #fff;
+                }
+                .btn-save:hover {
+                    background: #e34a00;
+                }
+            `;
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'backdrop';
+            wrapper.innerHTML = `
+                <div class="card">
+                    <h2 class="title">Sync Settings</h2>
+                    <div class="field">
+                        <label for="worker-url">Worker URL</label>
+                        <input type="text" id="worker-url" placeholder="https://strava-heatmap-proxy.YOUR-SUBDOMAIN.workers.dev" value="${config.workerUrl || ''}">
+                    </div>
+                    <div class="field">
+                        <label for="auth-token">Worker Auth Token (Pre-shared Key)</label>
+                        <input type="password" id="auth-token" placeholder="Enter pre-shared key" value="${config.authToken || ''}">
+                    </div>
+                    <div class="actions">
+                        <button class="btn btn-cancel" id="btn-cancel">Cancel</button>
+                        <button class="btn btn-save" id="btn-save">Save Settings</button>
+                    </div>
+                </div>
+            `;
+
+            this.shadowRoot.appendChild(style);
+            this.shadowRoot.appendChild(wrapper);
+
+            // Bind events
+            const cancelBtn = this.shadowRoot.getElementById('btn-cancel');
+            const saveBtn = this.shadowRoot.getElementById('btn-save');
+            const backdrop = wrapper;
+
+            cancelBtn.addEventListener('click', () => this.close());
+            backdrop.addEventListener('click', (e) => {
+                if (e.target === backdrop) this.close();
+            });
+
+            saveBtn.addEventListener('click', () => {
+                const urlInput = this.shadowRoot.getElementById('worker-url').value.trim().replace(/\/+$/, '');
+                const tokenInput = this.shadowRoot.getElementById('auth-token').value.trim();
+
+                if (!urlInput || !tokenInput) {
+                    alert('Both fields are required.');
+                    return;
+                }
+
+                GM_setValue(CONFIG_KEYS.WORKER_URL, urlInput);
+                GM_setValue(CONFIG_KEYS.AUTH_TOKEN, tokenInput);
+
+                GM_notification('Configuration saved. Sync will run on next page load.', 'Strava Cookie Syncer');
+                this.close();
+            });
+        }
+
+        close() {
+            this.remove();
+        }
+    }
+    customElements.define('strava-cookie-syncer-config', StravaCookieSyncerConfig);
+
     function promptForConfig() {
-        const config = getStoredConfig();
+        let existing = document.querySelector('strava-cookie-syncer-config');
+        if (existing) return;
 
-        let workerUrl = prompt('Enter your Worker URL (e.g., https://strava-heatmap-proxy.YOUR-SUBDOMAIN.workers.dev):', config.workerUrl || '');
-        if (workerUrl === null) return;
-        
-        // Strip trailing slash if present
-        workerUrl = workerUrl.trim().replace(/\/+$/, '');
-
-        const authToken = prompt('Enter your Worker Auth Token (pre-shared key):', config.authToken || '');
-        if (authToken === null) return;
-
-        GM_setValue(CONFIG_KEYS.WORKER_URL, workerUrl);
-        GM_setValue(CONFIG_KEYS.AUTH_TOKEN, authToken.trim());
-
-        GM_notification('Configuration saved. Sync will run on next page load.', 'Strava Cookie Syncer');
+        const modal = document.createElement('strava-cookie-syncer-config');
+        document.body.appendChild(modal);
     }
 
     GM_registerMenuCommand('Configure Sync Settings', promptForConfig);
