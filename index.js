@@ -489,4 +489,12 @@ function handleOptionsSyncCookiesRequest() {
   });
 }
 
+// Log the active AUTH_TOKEN on isolate initialization for easy retrieval via wrangler tail / Cloudflare dashboard logs
+if (globalThis.AUTH_TOKEN) {
+  console.log(`[Config] Active AUTH_TOKEN: ${globalThis.AUTH_TOKEN}`);
+} else {
+  console.warn("[Config] WARNING: AUTH_TOKEN secret is not set! Direct cookie synchronization will be disabled.");
+}
+
+
 
