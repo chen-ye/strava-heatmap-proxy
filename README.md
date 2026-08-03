@@ -16,6 +16,9 @@ template URLs to use:
 
 - Personal: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/personal/orange/all/{zoom}/{x}/{y}@2x.png`
 - Global: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/global/orange/all/{zoom}/{x}/{y}@2x.png`
+- **Health Check**: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/health`
+  * Returns `200 OK` (JSON: `{"status":"healthy",...}`) if your synced cookies are valid and the proxy can fetch tiles from Strava's CDN. 
+  * Returns `500 Internal Server Error` if the session is invalid or has expired.
 
 Check `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/` for full list
 of supported tile colors, activities, and sizes.
@@ -76,14 +79,18 @@ To keep your session cookies perpetually active without manually updating secret
 
 ### Verify
 
-Check that everything's working by running `wrangler dev`.
+Check that everything's working by running `npm start` (or `npx wrangler dev`).
 
-Here's an example tile URL with some data:
-[/global/mobileblue/all/11/351/817@2x.png](http://127.0.0.1:8787/global/mobileblue/all/11/351/817@2x.png)
-(Downtown Los Angeles)
+1. Open the local health check path to verify connection and session validity:
+   [http://127.0.0.1:8787/health](http://127.0.0.1:8787/health)
+2. View an example tile containing heatmap data:
+   [http://127.0.0.1:8787/global/mobileblue/all/11/351/817@2x.png](http://127.0.0.1:8787/global/mobileblue/all/11/351/817@2x.png) (Downtown Los Angeles)
 
-When you're all set, use `wrangler publish` to bring the site live on
-`strava-heatmap-proxy.YOUR-NAMESPACE.workers.dev`
+When you're all set, run the deployment command to bring the site live:
+
+```bash
+npm run deploy
+```
 
 ## (optional) GitHub Actions
 
