@@ -431,8 +431,13 @@ async function handleTileProxyRequest(request, env, ctx) {
 
   response = new Response(await response.arrayBuffer(), response);
 
-  if (origin) {
-    response.headers.append("Access-Control-Allow-Origin", origin);
+  if (allowedOrigins.includes("*")) {
+    // Wildcard: all origins share the same cached tile — no origin-specific header needed
+    response.headers.set("Access-Control-Allow-Origin", "*");
+  } else if (origin) {
+    // Restricted: vary cache per origin to prevent cross-origin cache poisoning
+    response.headers.set("Access-Control-Allow-Origin", origin);
+    response.headers.append("Vary", "Origin");
   }
 
   return response;
