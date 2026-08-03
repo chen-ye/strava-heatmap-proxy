@@ -13,61 +13,79 @@ function hasCloudFrontCookies(cookies) {
 
 
 
+// Map configuration dynamically from Env.env
+const Env = {
+  env: null,
+  get STRAVA_ID() { return this.env.STRAVA_ID; },
+  get STRAVA_SESSION() { return getSessionCookie(); },
+  get TILE_CACHE_SECS() { return +this.env.TILE_CACHE_SECS || 0; },
+  get ALLOWED_ORIGINS() { return (this.env.ALLOWED_ORIGINS || "*").split(","); },
+  get kv() { return this.env.STRAVA_HEATMAP_PROXY_COOKIES; }
+};
+
 // Get the _strava4_session cookie, preferring the dedicated secret or extracting from the synced cookie string
 function getSessionCookie() {
-  if (globalThis.STRAVA_SESSION) {
-    return globalThis.STRAVA_SESSION;
+  if (Env.env && Env.env.STRAVA_SESSION) {
+    return Env.env.STRAVA_SESSION;
   }
   if (COOKIE_CACHE && COOKIE_CACHE.session) {
     return COOKIE_CACHE.session;
   }
-  if (globalThis.STRAVA_COOKIES) {
-    const match = globalThis.STRAVA_COOKIES.match(/_strava4_session=([^;]+)/);
+  if (Env.env && Env.env.STRAVA_COOKIES) {
+    const match = Env.env.STRAVA_COOKIES.match(/_strava4_session=([^;]+)/);
     if (match) return match[1];
   }
   return null;
 }
 
-// The Cloudflare worker runtime populates these globals.
-const Env = {
-  get STRAVA_ID() { return globalThis.STRAVA_ID; },
-  get STRAVA_SESSION() { return getSessionCookie(); },
-  get TILE_CACHE_SECS() { return +globalThis.TILE_CACHE_SECS || 0; },
-  get ALLOWED_ORIGINS() { return (globalThis.ALLOWED_ORIGINS || "*").split(","); },
+let isInitialized = false;
+
+function initLogs(env) {
+  if (isInitialized) return;
+  isInitialized = true;
+  if (env.AUTH_TOKEN) {
+    console.log(`[Config] Active AUTH_TOKEN: ${env.AUTH_TOKEN}`);
+  } else {
+    console.warn("[Config] WARNING: AUTH_TOKEN secret is not set! Direct cookie synchronization will be disabled.");
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    Env.env = env;
+    initLogs(env);
+    return handleRequest(request, ctx);
+  }
 };
 
-addEventListener("fetch", (event) => {
-  event.respondWith(handleRequest(event));
-});
-
-async function handleRequest(event) {
+async function handleRequest(request, ctx) {
   try {
-    const url = new URL(event.request.url);
+    const url = new URL(request.url);
     const isTile = url.pathname.match(/^\/(personal|global)\//);
-    const isGet = event.request.method === "GET";
+    const isGet = request.method === "GET";
 
     let response = null;
     if (isTile && isGet) {
-      response = await caches.default.match(event.request.url);
+      response = await caches.default.match(request.url);
     }
 
     if (!response) {
       const r = new Router();
       r.get("/(personal|global)/.*", (req) =>
-        handleTileProxyRequest(req, event),
+        handleTileProxyRequest(req, ctx),
       );
       r.get("/health", (req) =>
-        handleHealthCheckRequest(req, event),
+        handleHealthCheckRequest(req, ctx),
       );
       r.post("/sync-cookies", (req) =>
-        handleSyncCookiesRequest(req, event),
+        handleSyncCookiesRequest(req, ctx),
       );
       r.options("/sync-cookies", () =>
         handleOptionsSyncCookiesRequest(),
       );
       r.get("/", () => handleIndexRequest());
 
-      response = await r.route(event.request);
+      response = await r.route(request);
 
       if (Env.TILE_CACHE_SECS > 0 && response.status === 200 && isTile && isGet) {
         response = new Response(response.body, response);
@@ -75,8 +93,8 @@ async function handleRequest(event) {
           "Cache-Control",
           `maxage=${Env.TILE_CACHE_SECS}`,
         );
-        event.waitUntil(
-          caches.default.put(event.request.url, response.clone()),
+        ctx.waitUntil(
+          caches.default.put(request.url, response.clone()),
         );
       }
     }
@@ -155,7 +173,7 @@ Additional Activity Types
 }
 
 // Health Check Endpoint - Verifies active credentials by loading a test tile
-async function handleHealthCheckRequest(request, event) {
+async function handleHealthCheckRequest(request, ctx) {
   try {
     const mockUrl = new URL(request.url);
     mockUrl.pathname = "/global/mobileblue/all/11/351/817@2x.png";
@@ -164,7 +182,7 @@ async function handleHealthCheckRequest(request, event) {
       headers: new Headers(request.headers)
     });
 
-    const response = await handleTileProxyRequest(tileRequest, event);
+    const response = await handleTileProxyRequest(tileRequest, ctx);
 
     if (response.status === 200) {
       return new Response(JSON.stringify({
@@ -270,7 +288,7 @@ const REFRESH_BUFFER_MS = 5 * 60 * 1000; // refresh 5 minutes before expiry
 let COOKIE_CACHE = null;
 
 // Get valid CloudFront cookies, refreshing if needed.
-async function getCloudFrontCookies(event) {
+async function getCloudFrontCookies(ctx) {
   const now = Date.now();
 
   if (COOKIE_CACHE && COOKIE_CACHE.expiry > now + REFRESH_BUFFER_MS) {
@@ -279,7 +297,7 @@ async function getCloudFrontCookies(event) {
 
   // 1. Try checking KV cache
   try {
-    const fromKv = await STRAVA_HEATMAP_PROXY_COOKIES.get(KV_KEY, {
+    const fromKv = await Env.kv.get(KV_KEY, {
       type: "json",
     });
 
@@ -306,7 +324,7 @@ async function getCloudFrontCookies(event) {
   };
 
   try {
-    await STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
+    await Env.kv.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
       expirationTtl: 30 * 24 * 60 * 60, // 30 days
     });
   } catch (e) {}
@@ -325,7 +343,7 @@ const GLOBAL_MAP_URL =
   "identified/globalheat/{activity}/{color}/{z}/{x}/{y}{res}.png?v=19{qs}";
 
 // Proxy requests from /kind/color/activity/z/x/y(?@2x).png to baseUrl
-async function handleTileProxyRequest(request, event) {
+async function handleTileProxyRequest(request, ctx) {
   const url = new URL(request.url);
 
   const match = url.pathname.match(
@@ -366,7 +384,7 @@ async function handleTileProxyRequest(request, event) {
   // replace templated data in base URL
   const proxyUrl = baseUrl.replace(/\{(\w+)\}/g, (_, key) => data[key]);
 
-  let cookies = await getCloudFrontCookies(event);
+  let cookies = await getCloudFrontCookies(ctx);
 
   // Personal heatmap needs the session cookie as well
   if (kind === "personal") {
@@ -385,7 +403,7 @@ async function handleTileProxyRequest(request, event) {
     // Clear caches
     COOKIE_CACHE = null;
     try {
-      await STRAVA_HEATMAP_PROXY_COOKIES.delete(KV_KEY);
+      await Env.kv.delete(KV_KEY);
     } catch (e) {}
 
     // Retry once by forcing a refresh
@@ -400,7 +418,7 @@ async function handleTileProxyRequest(request, event) {
       };
       
       try {
-        await STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
+        await Env.kv.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
           expirationTtl: 30 * 24 * 60 * 60, // 30 days
         });
       } catch (e) {}
@@ -428,10 +446,10 @@ async function handleTileProxyRequest(request, event) {
 }
 
 // Handle Direct Cookie Synchronization from userscript
-async function handleSyncCookiesRequest(request, event) {
+async function handleSyncCookiesRequest(request, ctx) {
   // 1. Verify AUTH_TOKEN
   const authHeader = request.headers.get("Authorization");
-  if (!globalThis.AUTH_TOKEN || authHeader !== `Bearer ${globalThis.AUTH_TOKEN}`) {
+  if (!Env.env.AUTH_TOKEN || authHeader !== `Bearer ${Env.env.AUTH_TOKEN}`) {
     return new Response("Unauthorized", { 
       status: 401,
       headers: { "Access-Control-Allow-Origin": "*" }
@@ -466,7 +484,7 @@ async function handleSyncCookiesRequest(request, event) {
     };
 
     // Store in KV with a long TTL (e.g. 30 days) to prevent session loss
-    await STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(cacheData), {
+    await Env.kv.put(KV_KEY, JSON.stringify(cacheData), {
       expirationTtl: 30 * 24 * 60 * 60, // 30 days
     });
     
@@ -499,13 +517,6 @@ function handleOptionsSyncCookiesRequest() {
       "Access-Control-Max-Age": "86400",
     },
   });
-}
-
-// Log the active AUTH_TOKEN on isolate initialization for easy retrieval via wrangler tail / Cloudflare dashboard logs
-if (globalThis.AUTH_TOKEN) {
-  console.log(`[Config] Active AUTH_TOKEN: ${globalThis.AUTH_TOKEN}`);
-} else {
-  console.warn("[Config] WARNING: AUTH_TOKEN secret is not set! Direct cookie synchronization will be disabled.");
 }
 
 
