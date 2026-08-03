@@ -1,15 +1,6 @@
 const Router = require("./router");
 
-// Helper to parse cookie string into an object
-function parseCookies(cookieString) {
-  const cookies = {};
-  if (!cookieString) return cookies;
-  cookieString.split(";").forEach((c) => {
-    const [key, ...v] = c.trim().split("=");
-    if (key) cookies[key] = v.join("=");
-  });
-  return cookies;
-}
+
 
 // Helper to check if required CloudFront cookies are present
 function hasCloudFrontCookies(cookies) {
@@ -233,30 +224,7 @@ async function getCloudFrontCookies(event) {
     // If KV fails or isn't bound, continue
   }
 
-  // 2. Try parsing valid CloudFront cookies directly from globalThis.STRAVA_COOKIES (synced by legacy script)
-  if (globalThis.STRAVA_COOKIES) {
-    const cookiesObj = parseCookies(globalThis.STRAVA_COOKIES);
-    if (hasCloudFrontCookies(cookiesObj)) {
-      const expiry = parseInt(cookiesObj["_strava_CloudFront-Expires"], 10) || 0;
-      if (expiry > now + REFRESH_BUFFER_MS) {
-        const cookieStr = Object.entries(cookiesObj)
-          .filter(([k]) => k !== "_strava4_session" && k !== "_strava_CloudFront-Expires")
-          .map(([k, v]) => `${k}=${v}`)
-          .join("; ");
 
-        const session = cookiesObj["_strava4_session"] || getSessionCookie();
-        COOKIE_CACHE = { cookies: cookieStr, session, expiry };
-
-        try {
-          await STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
-            expirationTtl: 30 * 24 * 60 * 60, // 30 days
-          });
-        } catch (e) {}
-
-        return COOKIE_CACHE.cookies;
-      }
-    }
-  }
 
   // 3. Otherwise, refresh from Strava using session cookie
   const freshCookies = await refreshCloudFrontCookies();
@@ -402,16 +370,7 @@ async function handleSyncCookiesRequest(request, event) {
   }
 
   try {
-    const body = await request.json();
-    const cookieString = body.cookies;
-    if (!cookieString) {
-      return new Response("Missing cookies payload", { 
-        status: 400,
-        headers: { "Access-Control-Allow-Origin": "*" }
-      });
-    }
-
-    const cookiesObj = parseCookies(cookieString);
+    const cookiesObj = await request.json();
     const session = cookiesObj["_strava4_session"];
     if (!session) {
       return new Response("Missing _strava4_session cookie", { 

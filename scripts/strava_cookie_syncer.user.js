@@ -208,16 +208,18 @@
                     return;
                 }
 
-                // Filter and format cookies
-                const filtered = cookies.filter(c => REQUIRED_COOKIES.includes(c.name));
-
-                const cookieString = filtered.map(c => `${c.name}=${c.value}`).join('; ');
-                resolve(cookieString);
+                const cookiesObj = {};
+                cookies.forEach(c => {
+                    if (REQUIRED_COOKIES.includes(c.name)) {
+                        cookiesObj[c.name] = c.value;
+                    }
+                });
+                resolve(cookiesObj);
             });
         });
     }
 
-    async function syncCookiesToWorker(cookieString) {
+    async function syncCookiesToWorker(cookiesObj) {
         const config = getStoredConfig();
         if (!config.workerUrl || !config.authToken) {
             GM_log('Missing configuration. Please configure via user script menu.');
@@ -234,9 +236,7 @@
                     'Authorization': `Bearer ${config.authToken}`,
                     'Content-Type': 'application/json'
                 },
-                data: JSON.stringify({
-                    cookies: cookieString
-                }),
+                data: JSON.stringify(cookiesObj),
                 onload: function(response) {
                     if (response.status >= 200 && response.status < 300) {
                         resolve(response);
@@ -263,11 +263,12 @@
             const currentCookies = await getStravaCookies();
 
             // Check if we have the critical session cookie
-            if (!currentCookies.includes('_strava4_session')) {
+            if (!currentCookies._strava4_session) {
                 console.log('Strava Cookie Syncer: _strava4_session not found. Are you logged in?');
                 return;
             }
 
+            const currentCookiesStr = JSON.stringify(currentCookies);
             const lastUploaded = GM_getValue('last_uploaded_cookies');
             const lastUploadTime = GM_getValue('last_upload_time') || 0;
             const now = Date.now();
@@ -277,7 +278,7 @@
             // 1. If cookies content changed significantly (implied by comparing strings)
             // 2. AND enough time has passed (throttling)
 
-            const hasChanged = currentCookies !== lastUploaded;
+            const hasChanged = currentCookiesStr !== lastUploaded;
             const timeDiff = now - lastUploadTime;
             const throttled = timeDiff < ONE_HOUR;
 
@@ -287,7 +288,7 @@
                 } else {
                     console.log('Strava Cookie Syncer: Cookies changed. Syncing to Worker...');
                     await syncCookiesToWorker(currentCookies);
-                    GM_setValue('last_uploaded_cookies', currentCookies);
+                    GM_setValue('last_uploaded_cookies', currentCookiesStr);
                     GM_setValue('last_upload_time', now);
                     GM_notification('Strava cookies synced to Worker successfully.', 'Strava Cookie Syncer');
                 }
