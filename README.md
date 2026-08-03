@@ -87,18 +87,22 @@ When you're all set, use `wrangler publish` to bring the site live on
 
 ## (optional) GitHub Actions
 
-Start by forking this repository and setting up some GitHub secrets
-(`github.com/you/strava-heatmap-proxy/settings/secrets/actions`).
+Start by forking this repository. You will need to configure three repository secrets for the GitHub Actions deployment workflow:
 
-- [`CF_ACCOUNT_ID`](https://developers.cloudflare.com/fundamentals/get-started/basic-tasks/find-account-and-zone-ids/)
-- [`CF_API_TOKEN`](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
-- `KV_NAMESPACE_ID`: ID of the `STRAVA_HEATMAP_PROXY_COOKIES` KV store (see above)
+* [`CF_ACCOUNT_ID`](https://developers.cloudflare.com/fundamentals/get-started/basic-tasks/find-account-and-zone-ids/)
+* [`CF_API_TOKEN`](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+* `KV_NAMESPACE_ID`: ID of the `STRAVA_HEATMAP_PROXY_COOKIES` KV store (see above)
+
+You can add them in the GitHub settings UI (`github.com/you/strava-heatmap-proxy/settings/secrets/actions`), or set them directly from your terminal using the GitHub CLI:
+
+```bash
+gh secret set CF_ACCOUNT_ID -b "your_cloudflare_account_id"
+gh secret set CF_API_TOKEN -b "your_cloudflare_api_token"
+gh secret set KV_NAMESPACE_ID -b "your_kv_namespace_id"
+```
 
 These secrets will be used by GitHub Actions:
 
-1. [deploy.yml](.github/workflows/deploy.yml): Deploy to Cloudflare on every
-   commit to `main`.
+1. [deploy.yml](.github/workflows/deploy.yml): Deploy to Cloudflare on every commit to `main`.
 
-Trigger the action for your first deploy, and you should be good to
-go. Your site should now be live on
-`strava-heatmap-proxy.YOUR-NAMESPACE.workers.dev`.
+Trigger the action for your first deploy, and you should be good to go. Your site should now be live on `strava-heatmap-proxy.YOUR-NAMESPACE.workers.dev`.
