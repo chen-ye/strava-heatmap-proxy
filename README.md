@@ -16,7 +16,7 @@ template URLs to use:
 
 - Personal: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/personal/orange/all/{zoom}/{x}/{y}@2x.png`
 - Global: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/global/orange/all/{zoom}/{x}/{y}@2x.png`
-- **Health Check**: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/health`
+- Health Check: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/health`
   * Returns `200 OK` (JSON: `{"status":"healthy",...}`) if your synced cookies are valid and the proxy can fetch tiles from Strava's CDN. 
   * Returns `500 Internal Server Error` if the session is invalid or has expired.
 
