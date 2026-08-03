@@ -44,6 +44,9 @@ function getSessionCookie() {
   if (globalThis.STRAVA_SESSION) {
     return globalThis.STRAVA_SESSION;
   }
+  if (COOKIE_CACHE && COOKIE_CACHE.session) {
+    return COOKIE_CACHE.session;
+  }
   if (globalThis.STRAVA_COOKIES) {
     const match = globalThis.STRAVA_COOKIES.match(/_strava4_session=([^;]+)/);
     if (match) return match[1];
@@ -71,6 +74,12 @@ async function handleRequest(event) {
       const r = new Router();
       r.get("/(personal|global)/.*", (req) =>
         handleTileProxyRequest(req, event),
+      );
+      r.post("/sync-cookies", (req) =>
+        handleSyncCookiesRequest(req, event),
+      );
+      r.options("/sync-cookies", () =>
+        handleOptionsSyncCookiesRequest(),
       );
       r.get("/", () => handleIndexRequest());
 
@@ -229,15 +238,17 @@ async function getCloudFrontCookies(event) {
       type: "json",
     });
 
-    if (fromKv && fromKv.expiry && fromKv.expiry > now + REFRESH_BUFFER_MS) {
+    if (fromKv) {
       COOKIE_CACHE = fromKv;
-      return COOKIE_CACHE.cookies;
+      if (fromKv.expiry && fromKv.expiry > now + REFRESH_BUFFER_MS) {
+        return COOKIE_CACHE.cookies;
+      }
     }
   } catch (e) {
     // If KV fails or isn't bound, continue
   }
 
-  // 2. Try parsing valid CloudFront cookies directly from globalThis.STRAVA_COOKIES (synced by userscript)
+  // 2. Try parsing valid CloudFront cookies directly from globalThis.STRAVA_COOKIES (synced by legacy script)
   if (globalThis.STRAVA_COOKIES) {
     const cookiesObj = parseCookies(globalThis.STRAVA_COOKIES);
     if (hasCloudFrontCookies(cookiesObj)) {
@@ -248,15 +259,13 @@ async function getCloudFrontCookies(event) {
           .map(([k, v]) => `${k}=${v}`)
           .join("; ");
 
-        COOKIE_CACHE = { cookies: cookieStr, expiry };
+        const session = cookiesObj["_strava4_session"] || getSessionCookie();
+        COOKIE_CACHE = { cookies: cookieStr, session, expiry };
 
         try {
-          const ttlSecs = Math.max(Math.floor((expiry - now) / 1000), 60);
-          event.waitUntil(
-            STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
-              expirationTtl: ttlSecs,
-            }),
-          );
+          await STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
+            expirationTtl: 30 * 24 * 60 * 60, // 30 days
+          });
         } catch (e) {}
 
         return COOKIE_CACHE.cookies;
@@ -265,15 +274,19 @@ async function getCloudFrontCookies(event) {
   }
 
   // 3. Otherwise, refresh from Strava using session cookie
-  COOKIE_CACHE = await refreshCloudFrontCookies();
+  const freshCookies = await refreshCloudFrontCookies();
+  const session = getSessionCookie();
+  
+  COOKIE_CACHE = {
+    cookies: freshCookies.cookies,
+    session: session,
+    expiry: freshCookies.expiry
+  };
 
   try {
-    const ttlSecs = Math.max(Math.floor((COOKIE_CACHE.expiry - now) / 1000), 60);
-    event.waitUntil(
-      STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
-        expirationTtl: ttlSecs,
-      }),
-    );
+    await STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
+      expirationTtl: 30 * 24 * 60 * 60, // 30 days
+    });
   } catch (e) {}
 
   return COOKIE_CACHE.cookies;
@@ -357,15 +370,17 @@ async function handleTileProxyRequest(request, event) {
     try {
       const freshCookies = await refreshCloudFrontCookies();
       const now = Date.now();
-      COOKIE_CACHE = freshCookies;
+      const session = getSessionCookie();
+      COOKIE_CACHE = {
+        cookies: freshCookies.cookies,
+        session: session,
+        expiry: freshCookies.expiry
+      };
       
       try {
-        const ttlSecs = Math.max(Math.floor((freshCookies.expiry - now) / 1000), 60);
-        event.waitUntil(
-          STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(freshCookies), {
-            expirationTtl: ttlSecs,
-          }),
-        );
+        await STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(COOKIE_CACHE), {
+          expirationTtl: 30 * 24 * 60 * 60, // 30 days
+        });
       } catch (e) {}
 
       let retryCookies = freshCookies.cookies;
@@ -389,4 +404,89 @@ async function handleTileProxyRequest(request, event) {
 
   return response;
 }
+
+// Handle Direct Cookie Synchronization from userscript
+async function handleSyncCookiesRequest(request, event) {
+  // 1. Verify AUTH_TOKEN
+  const authHeader = request.headers.get("Authorization");
+  if (!globalThis.AUTH_TOKEN || authHeader !== `Bearer ${globalThis.AUTH_TOKEN}`) {
+    return new Response("Unauthorized", { 
+      status: 401,
+      headers: { "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  try {
+    const body = await request.json();
+    const cookieString = body.cookies;
+    if (!cookieString) {
+      return new Response("Missing cookies payload", { 
+        status: 400,
+        headers: { "Access-Control-Allow-Origin": "*" }
+      });
+    }
+
+    const cookiesObj = parseCookies(cookieString);
+    const session = cookiesObj["_strava4_session"];
+    if (!session) {
+      return new Response("Missing _strava4_session cookie", { 
+        status: 400,
+        headers: { "Access-Control-Allow-Origin": "*" }
+      });
+    }
+
+    // Determine the CloudFront cookies and expiration
+    let expiry = 0;
+    let cfCookieStr = "";
+    if (hasCloudFrontCookies(cookiesObj)) {
+      expiry = getPolicyExpiry(cookiesObj["CloudFront-Policy"]);
+      cfCookieStr = Object.entries(cookiesObj)
+        .filter(([k]) => k !== "_strava4_session")
+        .map(([k, v]) => `${k}=${v}`)
+        .join("; ");
+    }
+
+    // Save to KV cache. We store the session alongside the cloudfront cookies.
+    const cacheData = {
+      cookies: cfCookieStr,
+      session: session,
+      expiry: expiry
+    };
+
+    // Store in KV with a long TTL (e.g. 30 days) to prevent session loss
+    await STRAVA_HEATMAP_PROXY_COOKIES.put(KV_KEY, JSON.stringify(cacheData), {
+      expirationTtl: 30 * 24 * 60 * 60, // 30 days
+    });
+    
+    // Reset in-memory cache
+    COOKIE_CACHE = cacheData;
+
+    return new Response(JSON.stringify({ success: true }), {
+      status: 200,
+      headers: { 
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*" 
+      }
+    });
+  } catch (e) {
+    return new Response(`Error: ${e.message}`, { 
+      status: 500,
+      headers: { "Access-Control-Allow-Origin": "*" }
+    });
+  }
+}
+
+// Handle CORS Preflight Pre-checks
+function handleOptionsSyncCookiesRequest() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Max-Age": "86400",
+    },
+  });
+}
+
 

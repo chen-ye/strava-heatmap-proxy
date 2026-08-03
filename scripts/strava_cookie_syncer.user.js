@@ -1,14 +1,13 @@
 // ==UserScript==
 // @name         Strava Cookie Syncer
 // @namespace    http://tampermonkey.net/
-// @version      1.1
-// @description  Automatically syncs Strava cookies to Cloudflare Worker Secret
+// @version      1.2
+// @description  Automatically syncs Strava cookies to Cloudflare Worker custom endpoint
 // @author       Chen Ye
 // @updateURL    https://github.com/chen-ye/strava-heatmap-proxy/raw/refs/heads/main/scripts/strava_cookie_syncer.user.js
 // @downloadURL  https://github.com/chen-ye/strava-heatmap-proxy/raw/refs/heads/main/scripts/strava_cookie_syncer.user.js
 // @match        https://www.strava.com/*
-// @connect      api.cloudflare.com
-// @connect      strava.com
+// @connect      *
 // @grant        GM_cookie
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
@@ -22,9 +21,8 @@
     'use strict';
 
     const CONFIG_KEYS = {
-        ACCOUNT_ID: 'CF_ACCOUNT_ID',
-        API_TOKEN: 'CF_API_TOKEN',
-        SCRIPT_NAME: 'CF_SCRIPT_NAME'
+        WORKER_URL: 'CF_WORKER_URL',
+        AUTH_TOKEN: 'CF_AUTH_TOKEN'
     };
 
     const REQUIRED_COOKIES = [
@@ -36,32 +34,30 @@
 
     function getStoredConfig() {
         return {
-            accountId: GM_getValue(CONFIG_KEYS.ACCOUNT_ID),
-            apiToken: GM_getValue(CONFIG_KEYS.API_TOKEN),
-            scriptName: GM_getValue(CONFIG_KEYS.SCRIPT_NAME) || 'strava-heatmap-proxy'
+            workerUrl: GM_getValue(CONFIG_KEYS.WORKER_URL),
+            authToken: GM_getValue(CONFIG_KEYS.AUTH_TOKEN)
         };
     }
 
     function promptForConfig() {
         const config = getStoredConfig();
 
-        const accountId = prompt('Enter Cloudflare Account ID:', config.accountId || '');
-        if (accountId === null) return;
+        let workerUrl = prompt('Enter your Worker URL (e.g., https://strava-heatmap-proxy.YOUR-SUBDOMAIN.workers.dev):', config.workerUrl || '');
+        if (workerUrl === null) return;
+        
+        // Strip trailing slash if present
+        workerUrl = workerUrl.trim().replace(/\/+$/, '');
 
-        const apiToken = prompt('Enter Cloudflare API Token:', config.apiToken || '');
-        if (apiToken === null) return;
+        const authToken = prompt('Enter your Worker Auth Token (pre-shared key):', config.authToken || '');
+        if (authToken === null) return;
 
-        const scriptName = prompt('Enter Cloudflare Worker Script Name:', config.scriptName);
-        if (scriptName === null) return;
-
-        GM_setValue(CONFIG_KEYS.ACCOUNT_ID, accountId);
-        GM_setValue(CONFIG_KEYS.API_TOKEN, apiToken);
-        GM_setValue(CONFIG_KEYS.SCRIPT_NAME, scriptName);
+        GM_setValue(CONFIG_KEYS.WORKER_URL, workerUrl);
+        GM_setValue(CONFIG_KEYS.AUTH_TOKEN, authToken.trim());
 
         GM_notification('Configuration saved. Sync will run on next page load.', 'Strava Cookie Syncer');
     }
 
-    GM_registerMenuCommand('Configure Cloudflare Credentials', promptForConfig);
+    GM_registerMenuCommand('Configure Sync Settings', promptForConfig);
 
     async function getStravaCookies() {
         return new Promise((resolve, reject) => {
@@ -72,9 +68,11 @@
                 }
 
                 // Filter and format cookies
-                const filtered = cookies.filter(c => REQUIRED_COOKIES.includes(c.name));
-                // We also want to capture the session cookie even if CloudFront ones are missing,
-                // as the worker can now use the session to refresh them.
+                const filtered = cookies.filter(c => REQUIRED_COOKUES_CONTAIN(c.name));
+                
+                function REQUIRED_COOKUES_CONTAIN(name) {
+                    return REQUIRED_COOKIES.includes(name);
+                }
 
                 const cookieString = filtered.map(c => `${c.name}=${c.value}`).join('; ');
                 resolve(cookieString);
@@ -82,33 +80,31 @@
         });
     }
 
-    async function updateCloudflareSecret(cookieString) {
+    async function syncCookiesToWorker(cookieString) {
         const config = getStoredConfig();
-        if (!config.accountId || !config.apiToken || !config.scriptName) {
+        if (!config.workerUrl || !config.authToken) {
             GM_log('Missing configuration. Please configure via user script menu.');
             return;
         }
 
-        const url = `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/workers/scripts/${config.scriptName}/secrets`;
+        const url = `${config.workerUrl}/sync-cookies`;
 
         return new Promise((resolve, reject) => {
             GM_xmlhttpRequest({
-                method: 'PUT',
+                method: 'POST',
                 url: url,
                 headers: {
-                    'Authorization': `Bearer ${config.apiToken}`,
+                    'Authorization': `Bearer ${config.authToken}`,
                     'Content-Type': 'application/json'
                 },
                 data: JSON.stringify({
-                    name: 'STRAVA_COOKIES',
-                    text: cookieString,
-                    type: 'secret_text'
+                    cookies: cookieString
                 }),
                 onload: function(response) {
                     if (response.status >= 200 && response.status < 300) {
                         resolve(response);
                     } else {
-                        reject(new Error(`Failed to update secret: ${response.status} ${response.responseText}`));
+                        reject(new Error(`Failed to sync cookies: ${response.status} ${response.responseText}`));
                     }
                 },
                 onerror: function(error) {
@@ -120,10 +116,8 @@
 
     async function main() {
         const config = getStoredConfig();
-        if (!config.accountId || !config.apiToken) {
-            // First run or missing config
-            
-            GM_notification('Config missing. Configuring using Userscript Manager', 'Strava Cookie Syncer');
+        if (!config.workerUrl || !config.authToken) {
+            GM_notification('Config missing. Configure using Userscript Manager menu commands.', 'Strava Cookie Syncer');
             console.error('Strava Cookie Syncer: Config missing.');
             return;
         }
@@ -154,14 +148,14 @@
                 if (throttled) {
                     console.log(`Strava Cookie Syncer: Cookies changed, but throttling updates (Last update: ${Math.round(timeDiff/60000)} mins ago).`);
                 } else {
-                    console.log('Strava Cookie Syncer: Cookies changed. Updating Cloudflare...');
-                    await updateCloudflareSecret(currentCookies);
+                    console.log('Strava Cookie Syncer: Cookies changed. Syncing to Worker...');
+                    await syncCookiesToWorker(currentCookies);
                     GM_setValue('last_uploaded_cookies', currentCookies);
                     GM_setValue('last_upload_time', now);
-                    GM_notification('Strava cookies updated successfully.', 'Strava Cookie Syncer');
+                    GM_notification('Strava cookies synced to Worker successfully.', 'Strava Cookie Syncer');
                 }
             } else {
-                console.log('Strava Cookie Syncer: Cookies unchanged. Skipping update.');
+                console.log('Strava Cookie Syncer: Cookies unchanged. Skipping sync.');
             }
 
         } catch (err) {
