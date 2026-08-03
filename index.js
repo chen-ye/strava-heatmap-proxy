@@ -42,12 +42,22 @@ addEventListener("fetch", (event) => {
 
 async function handleRequest(event) {
   try {
-    let response = await caches.default.match(event.request.url);
+    const url = new URL(event.request.url);
+    const isTile = url.pathname.match(/^\/(personal|global)\//);
+    const isGet = event.request.method === "GET";
+
+    let response = null;
+    if (isTile && isGet) {
+      response = await caches.default.match(event.request.url);
+    }
 
     if (!response) {
       const r = new Router();
       r.get("/(personal|global)/.*", (req) =>
         handleTileProxyRequest(req, event),
+      );
+      r.get("/health", (req) =>
+        handleHealthCheckRequest(req, event),
       );
       r.post("/sync-cookies", (req) =>
         handleSyncCookiesRequest(req, event),
@@ -59,7 +69,7 @@ async function handleRequest(event) {
 
       response = await r.route(event.request);
 
-      if (Env.TILE_CACHE_SECS > 0 && response.status === 200) {
+      if (Env.TILE_CACHE_SECS > 0 && response.status === 200 && isTile && isGet) {
         response = new Response(response.body, response);
         response.headers.append(
           "Cache-Control",
@@ -137,6 +147,60 @@ Additional Activity Types
     sport_Wheelchair
     sport_Windsurf
 `);
+}
+
+// Health Check Endpoint - Verifies active credentials by loading a test tile
+async function handleHealthCheckRequest(request, event) {
+  try {
+    const mockUrl = new URL(request.url);
+    mockUrl.pathname = "/global/mobileblue/all/11/351/817@2x.png";
+    const tileRequest = new Request(mockUrl.toString(), {
+      method: "GET",
+      headers: new Headers(request.headers)
+    });
+
+    const response = await handleTileProxyRequest(tileRequest, event);
+
+    if (response.status === 200) {
+      return new Response(JSON.stringify({
+        status: "healthy",
+        message: "Successfully resolved diagnostic tile from Strava CDN",
+        timestamp: Date.now()
+      }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store, no-cache, must-revalidate"
+        }
+      });
+    }
+
+    const errorDetails = await response.text();
+    return new Response(JSON.stringify({
+      status: "unhealthy",
+      message: `Failed to resolve diagnostic tile: ${response.status}`,
+      details: errorDetails.substring(0, 150),
+      timestamp: Date.now()
+    }), {
+      status: 500,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store, no-cache, must-revalidate"
+      }
+    });
+  } catch (err) {
+    return new Response(JSON.stringify({
+      status: "error",
+      message: err.message,
+      timestamp: Date.now()
+    }), {
+      status: 500,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store, no-cache, must-revalidate"
+      }
+    });
+  }
 }
 
 // Exchange our session cookie for fresh CloudFront credentials via /maps.
