@@ -45,6 +45,8 @@ async function handleRequest(request, env, ctx) {
     const isTile = url.pathname.match(/^\/(personal|global)\//);
     const isGet = request.method === "GET";
     const cacheSecs = +env.TILE_CACHE_SECS || 0;
+    const allowedOrigins = (env.ALLOWED_ORIGINS || "*").split(",");
+    const origin = request.headers.get("origin");
 
     let response = null;
     if (isTile && isGet) {
@@ -70,14 +72,28 @@ async function handleRequest(request, env, ctx) {
       response = await r.route(request);
 
       if (cacheSecs > 0 && response.status === 200 && isTile && isGet) {
-        response = new Response(response.body, response);
-        response.headers.append(
-          "Cache-Control",
-          `maxage=${cacheSecs}`,
-        );
+        // Strip CORS headers before writing to edge cache — they must be
+        // injected per-request to avoid cross-origin cache poisoning.
+        const responseToCache = new Response(response.body, response);
+        responseToCache.headers.delete("Access-Control-Allow-Origin");
+        responseToCache.headers.delete("Vary");
+        responseToCache.headers.append("Cache-Control", `maxage=${cacheSecs}`);
         ctx.waitUntil(
-          caches.default.put(request.url, response.clone()),
+          caches.default.put(request.url, responseToCache),
         );
+        response = new Response(response.body, response);
+        response.headers.append("Cache-Control", `maxage=${cacheSecs}`);
+      }
+    }
+
+    // Inject CORS headers after cache lookup (both hit and miss paths)
+    if (isTile) {
+      response = new Response(response.body, response);
+      if (allowedOrigins.includes("*")) {
+        response.headers.set("Access-Control-Allow-Origin", "*");
+      } else if (origin && allowedOrigins.includes(origin)) {
+        response.headers.set("Access-Control-Allow-Origin", origin);
+        response.headers.set("Vary", "Origin");
       }
     }
 
@@ -431,14 +447,7 @@ async function handleTileProxyRequest(request, env, ctx) {
 
   response = new Response(await response.arrayBuffer(), response);
 
-  if (allowedOrigins.includes("*")) {
-    // Wildcard: all origins share the same cached tile — no origin-specific header needed
-    response.headers.set("Access-Control-Allow-Origin", "*");
-  } else if (origin) {
-    // Restricted: vary cache per origin to prevent cross-origin cache poisoning
-    response.headers.set("Access-Control-Allow-Origin", origin);
-    response.headers.append("Vary", "Origin");
-  }
+  // CORS headers are injected by handleRequest after cache lookup — not here.
 
   return response;
 }
