@@ -19,5 +19,5 @@ vars = { TILE_CACHE_SECS = "86400", ALLOWED_ORIGINS = "" }
 # Make sure to update the id and preview_id with the namespace IDs you receive.
 [[kv_namespaces]]
 binding = "STRAVA_HEATMAP_PROXY_COOKIES"
-id = "YOUR_KV_NAMESPACE_ID"
-preview_id = "YOUR_KV_NAMESPACE_ID"
+id = "<NAMESPACE_ID>"
+preview_id = "<NAMESPACE_ID>"
