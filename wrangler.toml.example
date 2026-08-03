@@ -13,11 +13,11 @@ vars = { TILE_CACHE_SECS = "86400", ALLOWED_ORIGINS = "" }
 
 # [secrets]
 # STRAVA_ID
-# STRAVA_SESSION (value of _strava4_session cookie)
+# AUTH_TOKEN (pre-shared key for userscript sync)
 
 # Create with: wrangler kv namespace create STRAVA_HEATMAP_PROXY_COOKIES
+# Make sure to update the id and preview_id with the namespace IDs you receive.
 [[kv_namespaces]]
 binding = "STRAVA_HEATMAP_PROXY_COOKIES"
-id = "03b0215ae51440abace7f2438713468c"
-preview_id = "03b0215ae51440abace7f2438713468c"
-
+id = "YOUR_KV_NAMESPACE_ID"
+preview_id = "YOUR_KV_NAMESPACE_ID"

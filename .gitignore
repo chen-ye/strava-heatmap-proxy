@@ -5,4 +5,6 @@ worker/
 .wrangler/
 .build/
 .dev.vars
+wrangler.toml
+
 

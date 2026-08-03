@@ -39,13 +39,20 @@ We also need your account id. You can find this by clicking on "My Profile"
 on the Strava website and taking note of the URL:
 `https://www.strava.com/athletes/{strava_id}`.
 
+### Configuration
+
+First, copy the example wrangler configuration file and name it `wrangler.toml`:
+```bash
+cp wrangler.toml.example wrangler.toml
+```
+
 ### Secrets
 
 ```bash
 wrangler login
 
 # The worker uses a KV namespace to cache CloudFront cookies and keep them up to date.
-# Make sure to update wrangler.toml with the ID you get back.
+# Create it, and make sure to update wrangler.toml with the ID you get back.
 wrangler kv namespace create STRAVA_HEATMAP_PROXY_COOKIES
 
 echo "1234" | wrangler secret put STRAVA_ID
