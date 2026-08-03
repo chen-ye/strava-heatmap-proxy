@@ -44,21 +44,28 @@ on the Strava website and taking note of the URL:
 ```bash
 wrangler login
 
-# The worker uses a KV namespace to cache CloudFront cookies and keep them up to
-# date.
-#
+# The worker uses a KV namespace to cache CloudFront cookies and keep them up to date.
 # Make sure to update wrangler.toml with the ID you get back.
 wrangler kv namespace create STRAVA_HEATMAP_PROXY_COOKIES
 
 echo "1234" | wrangler secret put STRAVA_ID
-echo "abc123..." | wrangler secret put STRAVA_SESSION
+
+# Generate, display, and upload a secure random Auth Token in one step:
+TOKEN=$(openssl rand -hex 16) && echo "Your Token: $TOKEN" && echo "$TOKEN" | wrangler secret put AUTH_TOKEN
 ```
 
-The worker will automatically exchange your session cookie for CloudFront
-credentials and refresh them as they expire.
+### Browser Userscript (Automated Cookie Sync)
 
-You'll need to update `STRAVA_SESSION` if your session cookie ever expires
-though.
+To keep your session cookies perpetually active without manually updating secrets every few weeks:
+
+1. Install the [Tampermonkey](https://www.tampermonkey.net/) extension in your browser.
+2. Install the userscript located in this repository at [`scripts/strava_cookie_syncer.user.js`](scripts/strava_cookie_syncer.user.js).
+3. Go to [strava.com](https://www.strava.com/) and make sure you are logged in.
+4. Click the Tampermonkey extension icon, open the user script menu, and select **"Configure Sync Settings"**.
+5. Enter:
+   * **Worker URL**: `https://strava-heatmap-proxy.YOUR-NAMESPACE.workers.dev`
+   * **Worker Auth Token**: The `AUTH_TOKEN` secret displayed on your terminal in the step above.
+6. Refresh the page. The script will automatically intercept your active session and sync it to the Worker.
 
 ### Verify
 
