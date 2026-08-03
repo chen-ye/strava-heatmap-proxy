@@ -29,7 +29,8 @@
         '_strava4_session',
         'CloudFront-Policy',
         'CloudFront-Key-Pair-Id',
-        'CloudFront-Signature'
+        'CloudFront-Signature',
+        '_strava_CloudFront-Expires'
     ];
 
     function getStoredConfig() {

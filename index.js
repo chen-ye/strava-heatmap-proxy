@@ -20,26 +20,7 @@ function hasCloudFrontCookies(cookies) {
   );
 }
 
-// Helper to extract the AWS CloudFront policy expiration time in milliseconds
-function getPolicyExpiry(policyB64) {
-  try {
-    let base64 = policyB64.replace(/-/g, "+").replace(/_/g, "/");
-    while (base64.length % 4) {
-      base64 += "=";
-    }
-    const decoded = atob(base64);
-    const policy = JSON.parse(decoded);
-    const statement = policy.Statement || policy.statement;
-    const condition = statement[0].Condition || statement[0].condition;
-    const dateLessThan = condition.DateLessThan || condition.datelessthan;
-    const epochTime = dateLessThan["AWS:EpochTime"] || dateLessThan["aws:epochtime"];
-    // NOTE TO DEVELOPERS: AWS CloudFront policy custom DateLessThan policies use SECONDS (10 digits).
-    // We MUST scale it by 1000 here to convert to JavaScript milliseconds (matching Date.now()).
-    return epochTime * 1000;
-  } catch (e) {
-    return 0;
-  }
-}
+
 
 // Get the _strava4_session cookie, preferring the dedicated secret or extracting from the synced cookie string
 function getSessionCookie() {
@@ -256,10 +237,10 @@ async function getCloudFrontCookies(event) {
   if (globalThis.STRAVA_COOKIES) {
     const cookiesObj = parseCookies(globalThis.STRAVA_COOKIES);
     if (hasCloudFrontCookies(cookiesObj)) {
-      const expiry = getPolicyExpiry(cookiesObj["CloudFront-Policy"]);
+      const expiry = parseInt(cookiesObj["_strava_CloudFront-Expires"], 10) || 0;
       if (expiry > now + REFRESH_BUFFER_MS) {
         const cookieStr = Object.entries(cookiesObj)
-          .filter(([k]) => k !== "_strava4_session")
+          .filter(([k]) => k !== "_strava4_session" && k !== "_strava_CloudFront-Expires")
           .map(([k, v]) => `${k}=${v}`)
           .join("; ");
 
@@ -440,12 +421,11 @@ async function handleSyncCookiesRequest(request, event) {
     }
 
     // Determine the CloudFront cookies and expiration
-    let expiry = 0;
+    let expiry = parseInt(cookiesObj["_strava_CloudFront-Expires"], 10) || 0;
     let cfCookieStr = "";
     if (hasCloudFrontCookies(cookiesObj)) {
-      expiry = getPolicyExpiry(cookiesObj["CloudFront-Policy"]);
       cfCookieStr = Object.entries(cookiesObj)
-        .filter(([k]) => k !== "_strava4_session")
+        .filter(([k]) => k !== "_strava4_session" && k !== "_strava_CloudFront-Expires")
         .map(([k, v]) => `${k}=${v}`)
         .join("; ");
     }
