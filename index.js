@@ -33,6 +33,8 @@ function getPolicyExpiry(policyB64) {
     const condition = statement[0].Condition || statement[0].condition;
     const dateLessThan = condition.DateLessThan || condition.datelessthan;
     const epochTime = dateLessThan["AWS:EpochTime"] || dateLessThan["aws:epochtime"];
+    // NOTE TO DEVELOPERS: AWS CloudFront policy custom DateLessThan policies use SECONDS (10 digits).
+    // We MUST scale it by 1000 here to convert to JavaScript milliseconds (matching Date.now()).
     return epochTime * 1000;
   } catch (e) {
     return 0;
@@ -201,6 +203,8 @@ async function refreshCloudFrontCookies() {
     if (value && cookieNames.includes(name)) {
       cookies[name] = value;
     } else if (name === "_strava_CloudFront-Expires" && value) {
+      // NOTE TO DEVELOPERS: Strava's custom "_strava_CloudFront-Expires" cookie is already set 
+      // in MILLISECONDS (13-digit integer, e.g. 1785823252000) for client convenience. Do NOT scale by 1000!
       expiry = parseInt(value, 10);
     }
   }
