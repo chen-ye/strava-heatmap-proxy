@@ -106,6 +106,11 @@ Personal Heatmap
   activities: all, ride, winter, run, water, ...
 
 
+System Endpoints
+      Health: GET  /health
+        Sync: POST /sync-cookies
+
+
 Additional Activity Types
     sport_AlpineSki
     sport_BackcountrySki
