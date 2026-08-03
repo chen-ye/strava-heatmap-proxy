@@ -215,7 +215,7 @@ async function refreshCloudFrontCookies() {
     .map(([k, v]) => `${k}=${v}`)
     .join("; ");
 
-  return { cookies: cookieStr, expiry: expiry * 1000 };
+  return { cookies: cookieStr, expiry };
 }
 
 const KV_KEY = "strava_cloudfront_cookies";
