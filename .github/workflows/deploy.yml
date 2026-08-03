@@ -11,10 +11,10 @@ jobs:
     name: Deploy
     steps:
       - uses: actions/checkout@v4
-      - name: Copy wrangler.toml configuration
-        run: cp wrangler.toml.example wrangler.toml
-      - name: Set KV namespace ID
-        run: sed -i 's/<NAMESPACE_ID>/${{ secrets.KV_NAMESPACE_ID }}/' wrangler.toml
+      - name: Build configuration
+        run: npm run build
+        env:
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
       - name: Publish
         uses: cloudflare/wrangler-action@v3
         with:
